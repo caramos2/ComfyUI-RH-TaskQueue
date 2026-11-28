@@ -24,11 +24,15 @@ export const en = {
   'drawer.control.limit': 'Pre-submit limit',
   'drawer.control.autoDispatch': 'Auto dispatch',
   'drawer.control.sound': 'Sound',
+  'drawer.control.minSound': 'Minimum sound',
+  'drawer.control.seconds': 's',
+  'drawer.control.soundOffHint': 'Sound is off - turn it on to preview',
   'drawer.control.notify': 'Notifications',
   'drawer.control.enqueue': 'Add to task queue',
   'drawer.control.testSound': 'Test sound',
   'drawer.control.hint':
-    'The pre-submit limit only controls how many tasks are handed to ComfyUI early. It is not a GPU parallelism setting.',
+    'The pre-submit limit only controls how many tasks are handed to ComfyUI early. It is not a GPU parallelism setting. ' +
+    'A task shorter than the minimum sound duration raises a desktop notification but does not ring.',
   'drawer.control.language': 'Language',
 
   'drawer.filter.all': 'All',

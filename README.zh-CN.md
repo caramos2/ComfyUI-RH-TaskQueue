@@ -131,7 +131,37 @@ ComfyUI 原生的 *Queue Prompt* 是把工作流直接交给服务端排队的�
 
 任务结束可以响一声提示音，也可以弹系统通知。
 
-多个任务常常在同一秒内结束，所以提示音会被**合并**成一声 —— 全部叠着响会把振幅叠加成爆音。所有提示音还共用一条限幅总线。浏览器要求先有用户手势才允许播放音频，所以先点一次*测试音效*（或把声音打开）。
+多个任务常常在同一秒内结束，所以提示音会被**合并**成一声 —— 全部叠着响会把振幅叠加成爆音。所有提示音还共用一条限幅总线。
+
+**声音**开关是绝对的：完成提示音、失败提示音、试听，全部受它管辖。声音关着时插件不会发出任何声音，*测试音效*会说明原因，而不是没反应。
+
+**最短提示音时长**决定任务要跑够多久才值得响一声，默认 20 秒 —— 不到这个时长的任务只弹桌面通知、不响铃，因为秒回的队列不该打扰人。设成 `0` 则每个完成的任务都响。这个门槛只约束完成提示音：**失败一定会出声**，哪怕任务一秒内就挂了。
+
+浏览器要求先有用户手势才允许播放音频，所以**在 ComfyUI 里任意点一下**就会打开音频上下文。
+
+### 从别的扩展发通知
+
+插件的所有声音与系统通知都走同一个通知中枢。别的扩展把自己的任务结果交给中枢，就会被同一套开关、同一条时长门槛、同一个合并窗口管住 —— 和队列自己的任务一视同仁。
+
+```js
+window.RHTaskQueue.announce({
+  id: promptId,            // 去重键：同一个 prompt id 只播一次
+  status: 'completed',     // 'completed' | 'failed' | 'cancelled'
+  durationSeconds: 12.3,   // 可选；未知表示不按门槛拦
+  outputCount: 2,
+  message: '错误文本',
+  source: 'my-extension',
+});
+```
+
+| 调用 | 作用 |
+|---|---|
+| `RHTaskQueue.announce(payload)` | 播报一个结束的任务 |
+| `RHTaskQueue.testSound()` | 试听（同样受声音开关管辖） |
+| `RHTaskQueue.isSoundEnabled()` | 声音开关是否打开 |
+| `RHTaskQueue.getConfig()` | 当前的通知配置 |
+
+中枢只在本扩展加载时存在。调用方应当在 `window.RHTaskQueue` 未定义时保持安静。
 
 ---
 
@@ -198,7 +228,8 @@ ComfyUI-RH-TaskQueue/
 │   ├── rh_task_queue.js         # 唯一注册扩展的文件
 │   ├── core/                    # api_client、task_model、task_store、
 │   │                            # queue_manager、event_bridge、fingerprint、
-│   │                            # snapshot、notifier、settings、i18n
+│   │                            # snapshot、notifier、notify_hub、settings、
+│   │                            # i18n
 │   ├── locales/                 # zh-CN.js、en.js
 │   ├── adapters/                # jobs_api、legacy_api
 │   └── ui/                      # drawer、task_card、timing_text、

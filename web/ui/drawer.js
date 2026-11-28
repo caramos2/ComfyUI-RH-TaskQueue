@@ -77,6 +77,26 @@ export class Drawer {
     return element;
   }
 
+  /**
+   * Show a short note in the control area.
+   *
+   * The permanent hint is put back when the note times out. It is used
+   * when an action was refused - a silent button looks broken.
+   */
+  flashHint(key, params, duration = 2600) {
+    const hint = this.elements.hint;
+    if (!hint) return false;
+    if (this.hintTimer) clearTimeout(this.hintTimer);
+    hint.textContent = this.t(key, params);
+    hint.dataset.flash = '1';
+    this.hintTimer = setTimeout(() => {
+      this.hintTimer = null;
+      delete hint.dataset.flash;
+      hint.textContent = this.t('drawer.control.hint');
+    }, duration);
+    return true;
+  }
+
   mount(root) {
     const parent = root || document.body;
     this.host = document.createElement('div');
@@ -199,6 +219,35 @@ export class Drawer {
     );
     controls.appendChild(soundLabel);
 
+    const minSoundLabel = document.createElement('label');
+    minSoundLabel.appendChild(
+      this._bind(document.createElement('span'), 'drawer.control.minSound'),
+    );
+    const minSound = document.createElement('input');
+    minSound.type = 'number';
+    minSound.min = '0';
+    minSound.max = '3600';
+    minSound.step = '1';
+    minSound.className = 'rh-tq-select';
+    minSound.dataset.testid = 'rh-taskqueue-min-sound';
+    minSound.value = String(Number(this.settings.get('soundMinDurationSeconds')) || 0);
+    const commitMinSound = () => {
+      this.onAction('sound-threshold', Number(minSound.value));
+    };
+    minSound.addEventListener('change', commitMinSound);
+    // A typed value has to stick on its own: a value that is never
+    // confirmed with a blur would be lost otherwise.
+    minSound.addEventListener('input', () => {
+      if (this.minSoundTimer) clearTimeout(this.minSoundTimer);
+      this.minSoundTimer = setTimeout(commitMinSound, 400);
+    });
+    minSoundLabel.appendChild(minSound);
+    minSoundLabel.appendChild(
+      this._bind(document.createElement('span'), 'drawer.control.seconds'),
+    );
+    controls.appendChild(minSoundLabel);
+    this.elements.minSound = minSound;
+
     const notifyLabel = document.createElement('label');
     const notify = document.createElement('input');
     notify.type = 'checkbox';
@@ -249,6 +298,7 @@ export class Drawer {
     hint.className = 'rh-tq-hint';
     this._bind(hint, 'drawer.control.hint');
     controls.appendChild(hint);
+    this.elements.hint = hint;
     panel.appendChild(controls);
     this.elements.pause = pause;
     this.elements.sound = sound;

@@ -26,11 +26,15 @@ export const zhCN = {
   'drawer.control.limit': '预提交上限',
   'drawer.control.autoDispatch': '自动派发',
   'drawer.control.sound': '声音',
+  'drawer.control.minSound': '最短提示音',
+  'drawer.control.seconds': '秒',
+  'drawer.control.soundOffHint': '声音已关闭，请先开启声音再试听',
   'drawer.control.notify': '通知',
   'drawer.control.enqueue': '加入任务队列',
   'drawer.control.testSound': '测试音效',
   'drawer.control.hint':
-    '预提交上限只控制提前交给 ComfyUI 的任务数量，不代表 GPU 并行数。',
+    '预提交上限只控制提前交给 ComfyUI 的任务数量，不代表 GPU 并行数。' +
+    '耗时低于「最短提示音」的任务只弹桌面通知，不响铃。',
   'drawer.control.language': '语言',
 
   'drawer.filter.all': '全部',

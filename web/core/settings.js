@@ -13,6 +13,9 @@ export const DEFAULTS = {
   paused: false,
   soundEnabled: true,
   soundVolume: 0.3,
+  // A task that finished faster than this does not ring the completion
+  // chime. Zero means every finished task rings.
+  soundMinDurationSeconds: 20,
   notifyEnabled: false,
   notifyOnFailure: true,
   filter: 'all',

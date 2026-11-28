@@ -148,6 +148,8 @@ export const CSS = `
 .rh-tq-btn--primary:hover { background: #4d7ce4; }
 .rh-tq-btn--danger { color: #ff9b9b; }
 .rh-tq-hint { width: 100%; color: #7d7d7d; font-size: 11px; }
+.rh-tq-hint[data-flash="1"] { color: #e0b341; }
+.rh-tq-select[type="number"] { width: 64px; }
 
 .rh-tq-filters {
   display: flex;

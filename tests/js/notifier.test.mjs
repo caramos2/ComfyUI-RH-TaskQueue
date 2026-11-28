@@ -154,3 +154,29 @@ test('every chime runs through one shared limiter', () => {
     assert.equal(context.limiters, 1)
   })
 })
+
+test('the switch covers the preview as well', () => {
+  withAudio((context) => {
+    const notifier = new Notifier(fakeSettings({ soundEnabled: false }))
+    assert.equal(notifier.playChime({ force: true }), false)
+    assert.equal(context.oscillators, 0)
+  })
+})
+
+test('the duration gate silences the completion chime', () => {
+  withAudio((context) => {
+    const notifier = new Notifier(fakeSettings({ soundMinDurationSeconds: 20 }))
+    assert.equal(notifier.playChime({ durationSeconds: 5 }), false)
+    assert.equal(context.oscillators, 0)
+    assert.equal(notifier.playChime({ durationSeconds: 25 }), true)
+    assert.equal(context.oscillators, 2)
+  })
+})
+
+test('the error tone ignores the duration gate', () => {
+  withAudio((context) => {
+    const notifier = new Notifier(fakeSettings({ soundMinDurationSeconds: 20 }))
+    assert.equal(notifier.playChime({ kind: 'error', durationSeconds: 1 }), true)
+    assert.equal(context.oscillators, 2)
+  })
+})

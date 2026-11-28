@@ -19,6 +19,7 @@ import { TaskStore } from './core/task_store.js';
 import { QueueManager } from './core/queue_manager.js';
 import { EventBridge } from './core/event_bridge.js';
 import { Notifier } from './core/notifier.js';
+import { NotifyHub, NOTIFY_HUB_VERSION } from './core/notify_hub.js';
 import { JobsApiAdapter } from './adapters/jobs_api.js';
 import { LegacyApiAdapter } from './adapters/legacy_api.js';
 import { Drawer } from './ui/drawer.js';
@@ -57,6 +58,10 @@ class TaskQueueController {
     this.settings = new Settings();
     this.taskStore = new TaskStore();
     this.notifier = new Notifier(this.settings);
+    // Every sound and every desktop notification goes through the hub, so
+    // another extension can hand its own tasks over and be governed by the
+    // same switch, the same duration gate and the same merge window.
+    this.hub = new NotifyHub(this.notifier, this.settings);
     this.records = new Map();
     this.handled = new Set();
     this.signatureByWorkflowId = new Map();
@@ -85,6 +90,12 @@ class TaskQueueController {
 
   async init(comfyApp) {
     this.app = comfyApp;
+
+    // A browser only lets an AudioContext start inside a user gesture.
+    // The first click anywhere in ComfyUI opens it, so the chime is never
+    // silently stuck.
+    this.notifier.installGestureUnlock();
+    this.exposePublicApi();
 
     this.drawer = new Drawer({
       settings: this.settings,
@@ -380,15 +391,26 @@ class TaskQueueController {
 
       const durationText = formatDuration(merged.executionSeconds);
       if (merged.status === STATUS.COMPLETED) {
-        this.notifier.announceSuccess(merged, {
+        this.hub.announce({
+          id: merged.id,
+          status: 'completed',
+          durationSeconds: merged.executionSeconds,
           durationText,
           outputCount: merged.outputsCount || 0,
+          source: 'taskqueue',
         });
       } else if (merged.status === STATUS.FAILED || merged.status === STATUS.CANCELLED) {
         const message =
           (merged.error && (merged.error.exception_message || merged.error.exception_type)) ||
           '';
-        this.notifier.announceFailure(merged, { durationText, message });
+        this.hub.announce({
+          id: merged.id,
+          status: merged.status === STATUS.FAILED ? 'failed' : 'cancelled',
+          durationSeconds: merged.executionSeconds,
+          durationText,
+          message,
+          source: 'taskqueue',
+        });
       }
     } catch (err) {
       console.warn('[rh_queue] terminal handling failed:', err && err.message);
@@ -540,6 +562,27 @@ class TaskQueueController {
     };
   }
 
+  /**
+   * The public API other extensions can use.
+   *
+   * The hub is the only place that makes a sound, so an extension that
+   * hands its task results over is governed by the same switch, the same
+   * duration gate and the same merge window as the queue's own tasks.
+   */
+  exposePublicApi() {
+    if (typeof window === 'undefined') return null;
+    const hub = this.hub;
+    const api = {
+      version: NOTIFY_HUB_VERSION,
+      announce: (payload) => hub.announce(payload || {}),
+      testSound: () => hub.testSound(),
+      isSoundEnabled: () => hub.isSoundEnabled(),
+      getConfig: () => hub.getConfig(),
+    };
+    window.RHTaskQueue = api;
+    return api;
+  }
+
   async handleAction(action, payload) {
     switch (action) {
       case 'enqueue': {
@@ -574,10 +617,23 @@ class TaskQueueController {
         }
         break;
       }
-      case 'test-sound':
-        // The test button always sounds, even inside the merge window.
-        this.notifier.playChime({ force: true });
+      case 'sound-threshold': {
+        const seconds = Math.max(0, Math.min(3600, Math.round(Number(payload) || 0)));
+        this.settings.set('soundMinDurationSeconds', seconds);
+        if (this.drawer && this.drawer.elements.minSound) {
+          this.drawer.elements.minSound.value = String(seconds);
+        }
         break;
+      }
+      case 'test-sound': {
+        // The sound switch covers the preview as well, so the button has to
+        // say why nothing was heard instead of doing nothing at all.
+        const result = this.hub.testSound();
+        if (!result.played && this.drawer) {
+          this.drawer.flashHint('drawer.control.soundOffHint');
+        }
+        break;
+      }
       case 'language':
         // The drawer and the run button redraw themselves on the change.
         i18n.setLanguage(payload);

@@ -169,8 +169,49 @@ When a task finishes you can get a chime and a desktop notification.
 
 Several tasks often finish within the same second, so the chimes are **merged**
 into one - playing them all at once would sum their amplitude and burst. Every
-chime also runs through one shared limiter. The browser only allows audio
-after a user gesture, so press *Test sound* (or switch the sound on) once.
+chime also runs through one shared limiter.
+
+The **sound** switch is absolute: it covers the completion chime, the error
+tone and the preview alike. With the sound off nothing this plugin plays is
+audible, and *Test sound* says so instead of failing silently.
+
+**Minimum sound duration** sets how long a task has to run before it is worth
+a chime. The default is 20 seconds: a shorter task raises a desktop
+notification but stays silent, because a queue that answers in a second should
+not interrupt. Set it to `0` to ring for every finished task. The gate
+applies to the completion chime only - a failure always makes a sound, even
+when the task died within a second.
+
+The browser only allows audio after a user gesture, so the first click
+anywhere in ComfyUI opens the audio context.
+
+### Notifying from another extension
+
+Every sound and every desktop notification of this plugin goes through one
+notification hub. Another extension can hand its own task results to that hub
+and is then governed by the same switch, the same minimum duration and the
+same merge window as the queue's own tasks.
+
+```js
+window.RHTaskQueue.announce({
+  id: promptId,            // dedupe key: one announcement per prompt id
+  status: 'completed',     // 'completed' | 'failed' | 'cancelled'
+  durationSeconds: 12.3,   // optional; unknown means "do not gate"
+  outputCount: 2,
+  message: 'the error text',
+  source: 'my-extension',
+});
+```
+
+| Call | Purpose |
+|---|---|
+| `RHTaskQueue.announce(payload)` | announce a finished task |
+| `RHTaskQueue.testSound()` | play the preview (respects the sound switch) |
+| `RHTaskQueue.isSoundEnabled()` | is the sound switch on? |
+| `RHTaskQueue.getConfig()` | the current notification settings |
+
+The hub only exists while this extension is loaded. An extension that
+announces into it should stay quiet when `window.RHTaskQueue` is undefined.
 
 ---
 
@@ -244,7 +285,8 @@ ComfyUI-RH-TaskQueue/
 │   ├── rh_task_queue.js         # the only file that registers an extension
 │   ├── core/                    # api_client, task_model, task_store,
 │   │                            # queue_manager, event_bridge, fingerprint,
-│   │                            # snapshot, notifier, settings, i18n
+│   │                            # snapshot, notifier, notify_hub, settings,
+│   │                            # i18n
 │   ├── locales/                 # zh-CN.js, en.js
 │   ├── adapters/                # jobs_api, legacy_api
 │   └── ui/                      # drawer, task_card, timing_text,

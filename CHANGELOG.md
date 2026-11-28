@@ -7,7 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Minimum sound duration** - a task that finished faster than the configured
+  threshold (20 seconds by default) raises a desktop notification but does not
+  ring. The threshold is a setting in the drawer; `0` rings for every
+  finished task.
+- **Error tone** - a failed task makes a sound of its own, and a cancelled
+  task stays quiet.
+- **Notification hub** - every sound and every desktop notification of the
+  plugin goes through one hub, and other extensions can hand their own task
+  results to it through `window.RHTaskQueue.announce()`. A task started by
+  another extension is then governed by the same switch, the same minimum
+  duration and the same merge window as the queue's own tasks.
+
+### Changed
+
+- The sound switch covers every sound the plugin makes now: the completion
+  chime, the error tone and the preview. *Test sound* explains the refusal
+  instead of doing nothing at all.
+- The audio context is opened by the first click anywhere in ComfyUI, so the
+  chime is no longer silent until the preview button is pressed.
+
+### Fixed
+
+- A minimum sound duration typed into the drawer is stored even when it is
+  never confirmed with a blur.
 
 ## [0.1.0] - 2026-11-17
 
