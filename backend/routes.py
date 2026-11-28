@@ -17,7 +17,7 @@ from aiohttp import web
 from .duration_store import DurationStore
 from .fingerprint import is_valid_signature, is_valid_version
 
-PLUGIN_VERSION = "1.0.0"
+PLUGIN_VERSION = "0.2.0"
 
 _JOB_STATUSES = ("pending", "in_progress", "completed", "failed", "cancelled")
 

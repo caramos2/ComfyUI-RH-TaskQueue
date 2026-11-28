@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.2.0] - 2026-11-28
+
+Notification hub, minimum sound duration and a complete sound switch.
+
 ### Added
 
 - **Minimum sound duration** - a task that finished faster than the configured
@@ -77,5 +83,6 @@ First public release.
   button and the plugin's own run button stay clickable while the drawer is
   open.
 
-[Unreleased]: https://github.com/caramos2/ComfyUI-RH-TaskQueue/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/caramos2/ComfyUI-RH-TaskQueue/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/caramos2/ComfyUI-RH-TaskQueue/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/caramos2/ComfyUI-RH-TaskQueue/releases/tag/v0.1.0
