@@ -5,6 +5,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backend.power_policy import (
@@ -18,6 +20,14 @@ from backend.power_policy import (
 
 PROBE = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "helpers", "apply_probe.py"
+)
+
+# The priority class and the core count of a process are a Windows thing.
+# On another platform the apply layer has nothing to adjust, so the checks
+# that need a real change are skipped there.
+WINDOWS_ONLY = pytest.mark.skipif(
+    os.name != "nt",
+    reason="the apply layer adjusts a Windows process",
 )
 
 
@@ -60,6 +70,7 @@ def test_a_dry_run_reports_and_changes_nothing():
     assert read_affinity_mask() == before_mask
 
 
+@WINDOWS_ONLY
 def test_the_own_process_can_be_adjusted():
     report, stderr = _probe("apply")
     before = report["before"]
@@ -85,6 +96,7 @@ def test_the_own_process_can_be_adjusted():
     assert "BelowNormal" in stderr
 
 
+@WINDOWS_ONLY
 def test_no_other_process_is_touched():
     before_priority = read_priority_class()
     before_mask = read_affinity_mask()
