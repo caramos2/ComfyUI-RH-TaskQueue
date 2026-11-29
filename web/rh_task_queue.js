@@ -24,6 +24,7 @@ import { JobsApiAdapter } from './adapters/jobs_api.js';
 import { LegacyApiAdapter } from './adapters/legacy_api.js';
 import { Drawer } from './ui/drawer.js';
 import { RunButton } from './ui/run_button.js';
+import { showToast, shouldToast } from './ui/toast.js';
 import { computeSignature } from './core/fingerprint.js';
 import { i18n } from './core/i18n.js';
 import { freezeSnapshot } from './core/snapshot.js';
@@ -94,7 +95,7 @@ class TaskQueueController {
     // A browser only lets an AudioContext start inside a user gesture.
     // The first click anywhere in ComfyUI opens it, so the chime is never
     // silently stuck.
-    this.notifier.installGestureUnlock();
+    this.notifier.installGestureUnlock(() => this.ensureNotificationPermission());
     this.exposePublicApi();
 
     this.drawer = new Drawer({
@@ -391,7 +392,7 @@ class TaskQueueController {
 
       const durationText = formatDuration(merged.executionSeconds);
       if (merged.status === STATUS.COMPLETED) {
-        this.hub.announce({
+        const result = this.hub.announce({
           id: merged.id,
           status: 'completed',
           durationSeconds: merged.executionSeconds,
@@ -399,11 +400,12 @@ class TaskQueueController {
           outputCount: merged.outputsCount || 0,
           source: 'taskqueue',
         });
+        this.notifyFallback(result, 'success', durationText, merged.outputsCount || 0);
       } else if (merged.status === STATUS.FAILED || merged.status === STATUS.CANCELLED) {
         const message =
           (merged.error && (merged.error.exception_message || merged.error.exception_type)) ||
           '';
-        this.hub.announce({
+        const result = this.hub.announce({
           id: merged.id,
           status: merged.status === STATUS.FAILED ? 'failed' : 'cancelled',
           durationSeconds: merged.executionSeconds,
@@ -411,6 +413,7 @@ class TaskQueueController {
           message,
           source: 'taskqueue',
         });
+        this.notifyFallback(result, 'failure', durationText, message);
       }
     } catch (err) {
       console.warn('[rh_queue] terminal handling failed:', err && err.message);
@@ -560,6 +563,65 @@ class TaskQueueController {
       params: waiting > 0 ? { count: waiting } : null,
       record,
     };
+  }
+
+  /**
+   * Ask the browser for the notification permission.
+   *
+   * The browser only grants it from inside a user gesture, and until it is
+   * granted the task end never reaches the notification bar - which is why
+   * the first click anywhere in ComfyUI asks for it.
+   */
+  async ensureNotificationPermission() {
+    if (typeof Notification === 'undefined') return 'unsupported';
+    const state = this.notifier.permissionState();
+    if (state === 'denied') {
+      if (this.drawer) this.drawer.flashHint('drawer.control.notifyDenied');
+      return 'denied';
+    }
+    if (state === 'granted') return 'granted';
+    const result = await this.notifier.requestPermission();
+    if (result === 'granted') {
+      // The browser allows it now, so the plugin uses it.
+      this.settings.set('notifyEnabled', true);
+      if (this.drawer && this.drawer.elements.notify) {
+        this.drawer.elements.notify.checked = true;
+      }
+    } else if (this.drawer) {
+      this.drawer.flashHint('drawer.control.notifyDenied');
+    }
+    return result;
+  }
+
+  /**
+   * Say it in the page when the notification bar cannot.
+   *
+   * The desktop notification needs the browser's permission; until it is
+   * granted, a toast in the corner of the page is the only way to show that
+   * a task ended.
+   */
+  notifyFallback(result, kind, durationText, detail) {
+    if (!result || !result.announced) return false;
+    const allowed = shouldToast({
+      permissionState: this.notifier.permissionState(),
+      notifyEnabled: this.settings.get('notifyEnabled'),
+    });
+    if (!allowed) return false;
+    if (kind === 'failure') {
+      return showToast({
+        title: this.t('notify.failureTitle'),
+        body: this.t('notify.failureBody', {
+          duration: durationText || '--:--',
+          message: detail || this.t('notify.unknownError'),
+        }),
+        kind: 'failure',
+      });
+    }
+    return showToast({
+      title: this.t('notify.successTitle'),
+      body: this.t('notify.successBody', { duration: durationText || '--:--', count: detail || 0 }),
+      kind: 'success',
+    });
   }
 
   /**

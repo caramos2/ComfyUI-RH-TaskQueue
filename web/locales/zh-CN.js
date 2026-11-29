@@ -30,6 +30,7 @@ export const zhCN = {
   'drawer.control.seconds': '秒',
   'drawer.control.soundOffHint': '声音已关闭，请先开启声音再试听',
   'drawer.control.notify': '通知',
+  'drawer.control.notifyDenied': '浏览器拒绝了通知授权，请在地址栏左侧图标里放行',
   'drawer.control.enqueue': '加入任务队列',
   'drawer.control.testSound': '测试音效',
   'drawer.control.hint':

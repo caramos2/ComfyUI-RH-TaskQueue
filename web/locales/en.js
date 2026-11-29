@@ -28,6 +28,7 @@ export const en = {
   'drawer.control.seconds': 's',
   'drawer.control.soundOffHint': 'Sound is off - turn it on to preview',
   'drawer.control.notify': 'Notifications',
+  'drawer.control.notifyDenied': 'The browser blocked notifications - allow them in the icon left of the address bar',
   'drawer.control.enqueue': 'Add to task queue',
   'drawer.control.testSound': 'Test sound',
   'drawer.control.hint':

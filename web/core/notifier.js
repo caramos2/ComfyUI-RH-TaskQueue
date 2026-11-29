@@ -106,10 +106,21 @@ export class Notifier {
    * background - it stays suspended and the chime is silent forever.
    * The first click or key press anywhere in ComfyUI therefore opens it.
    */
-  installGestureUnlock() {
+  installGestureUnlock(onFirstGesture) {
     if (this.gestureBound || typeof window === 'undefined') return false;
     if (typeof window.addEventListener !== 'function') return false;
+    let gestureDone = false;
     const unlock = () => {
+      if (!gestureDone && typeof onFirstGesture === 'function') {
+        gestureDone = true;
+        // The browser only grants the notification permission from inside a
+        // user gesture, so this is the one chance to ask for it.
+        try {
+          onFirstGesture();
+        } catch (err) {
+          /* the gesture handler must never break the page */
+        }
+      }
       const context = this.unlock();
       if (context && context.state === 'running') {
         window.removeEventListener('pointerdown', unlock, true);

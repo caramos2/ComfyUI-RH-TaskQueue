@@ -16,7 +16,9 @@ export const DEFAULTS = {
   // A task that finished faster than this does not ring the completion
   // chime. Zero means every finished task rings.
   soundMinDurationSeconds: 20,
-  notifyEnabled: false,
+  // On by default: the task end should reach the notification bar. The
+  // browser permission is requested from the first user gesture.
+  notifyEnabled: true,
   notifyOnFailure: true,
   filter: 'all',
   drawerOpen: false,
