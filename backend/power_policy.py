@@ -280,39 +280,192 @@ class GpuReader:
         return parse_process_csv(out)
 
 
-def _set_priority(level):
-    """Set the priority of this process. Returns True on success."""
-    if os.name != "nt":
-        return False
+# The priority classes this plugin uses. The names are what a human
+# reads in the task manager.
+BELOW_NORMAL_PRIORITY = 0x00004000
+NORMAL_PRIORITY = 0x00000020
+PRIORITY_CLASSES = {
+    0x00000000: "idle",
+    NORMAL_PRIORITY: "normal",
+    BELOW_NORMAL_PRIORITY: "below_normal",
+    0x00008000: "above_normal",
+    0x00010000: "high",
+    0x00020000: "realtime",
+}
+
+
+# The pseudo handle of the current process is a pointer sized value.
+# Without a declared return type it is truncated to 32 bits on a 64 bit
+# Windows, and every call that uses it then works on a handle that does not
+# exist - which fails quietly.
+_KERNEL32 = None
+_KERNEL32_READY = False
+
+
+def _kernel32():
+    """kernel32 with the signatures this module needs."""
+    global _KERNEL32, _KERNEL32_READY
+    if not _KERNEL32_READY:
+        _KERNEL32_READY = True
+        if os.name != "nt":
+            _KERNEL32 = None
+        else:
+            try:
+                import ctypes
+                from ctypes import wintypes
+
+                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+                kernel32.GetPriorityClass.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.POINTER(ctypes.c_ulong),
+                ]
+                kernel32.GetPriorityClass.restype = wintypes.BOOL
+                kernel32.SetPriorityClass.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_ulong,
+                ]
+                kernel32.SetPriorityClass.restype = wintypes.BOOL
+                kernel32.GetProcessAffinityMask.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.POINTER(ctypes.c_size_t),
+                    ctypes.POINTER(ctypes.c_size_t),
+                ]
+                kernel32.GetProcessAffinityMask.restype = wintypes.BOOL
+                kernel32.SetProcessAffinityMask.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_void_p,
+                ]
+                kernel32.SetProcessAffinityMask.restype = wintypes.BOOL
+                _KERNEL32 = kernel32
+            except Exception as exc:  # pragma: no cover - platform specific
+                logging.debug(
+                    "[ComfyUI-RH-TaskQueue] kernel32 unavailable: %s", exc
+                )
+                _KERNEL32 = None
+    return _KERNEL32
+
+
+def _current_process():
+    """The pseudo handle of this process, or None."""
+    kernel32 = _kernel32()
+    if kernel32 is None:
+        return None
+    try:
+        return kernel32.GetCurrentProcess()
+    except Exception as exc:  # pragma: no cover - platform specific
+        logging.debug("[ComfyUI-RH-TaskQueue] handle lookup failed: %s", exc)
+        return None
+
+
+# A priority class is never this value, so it can tell a call that did not
+# write its result out from a real one.
+_NO_PRIORITY = 0xFFFFFFFF
+
+
+def read_priority_class():
+    """The priority class of this process. Reads, changes nothing.
+
+    Some systems ship a GetPriorityClass that never fills the value out.
+    Such a call is reported as unknown instead of a wrong number.
+    """
+    kernel32 = _kernel32()
+    if kernel32 is None:
+        return None
     try:
         import ctypes
 
-        BELOW_NORMAL = 0x00004000
-        NORMAL = 0x00000020
-        priority = BELOW_NORMAL if level == "standard" else NORMAL
-        handle = ctypes.windll.kernel32.GetCurrentProcess()
-        ctypes.windll.kernel32.SetPriorityClass(handle, priority)
-        return True
+        value = ctypes.c_ulong(_NO_PRIORITY)
+        handle = _current_process()
+        returned = kernel32.GetPriorityClass(handle, ctypes.byref(value))
+        if value.value != _NO_PRIORITY:
+            return int(value.value)
+        # Some systems report the class in the return value and never fill
+        # the value out. A return value that is one of the known classes is
+        # the class itself.
+        code = int(returned or 0)
+        if code in PRIORITY_CLASSES:
+            return code
+        return None
+    except Exception as exc:  # pragma: no cover - platform specific
+        logging.debug("[ComfyUI-RH-TaskQueue] priority read failed: %s", exc)
+        return None
+
+
+def read_affinity_mask():
+    """The CPU affinity mask of this process. Reads, changes nothing."""
+    kernel32 = _kernel32()
+    if kernel32 is None:
+        return None
+    try:
+        import ctypes
+
+        handle = _current_process()
+        process_mask = ctypes.c_size_t(0)
+        system_mask = ctypes.c_size_t(0)
+        ok = kernel32.GetProcessAffinityMask(
+            handle, ctypes.byref(process_mask), ctypes.byref(system_mask)
+        )
+        if not ok:
+            return None
+        return int(process_mask.value)
+    except Exception as exc:  # pragma: no cover - platform specific
+        logging.debug("[ComfyUI-RH-TaskQueue] affinity read failed: %s", exc)
+        return None
+
+
+def affinity_mask_for(cores):
+    """The mask a number of cores would mean. Computes, changes nothing."""
+    count = os.cpu_count() or 1
+    if not cores:
+        return (1 << count) - 1
+    return (1 << min(int(cores), count)) - 1
+
+
+def _set_priority_class(value):
+    """Set an absolute priority class on this process. Returns what was set."""
+    kernel32 = _kernel32()
+    if kernel32 is None or not value:
+        return None
+    try:
+        handle = _current_process()
+        if not kernel32.SetPriorityClass(handle, int(value)):
+            return None
+        return int(value)
     except Exception as exc:  # pragma: no cover - platform specific
         logging.debug("[ComfyUI-RH-TaskQueue] priority change failed: %s", exc)
-        return False
+        return None
+
+
+def _set_priority(level):
+    """Set the priority of this process by policy level."""
+    if level == "standard":
+        return _set_priority_class(BELOW_NORMAL_PRIORITY)
+    return _set_priority_class(NORMAL_PRIORITY)
+
+
+def _set_affinity_mask(mask):
+    """Set an absolute affinity mask on this process. Returns what was set."""
+    kernel32 = _kernel32()
+    if kernel32 is None or mask is None:
+        return None
+    try:
+        import ctypes
+
+        handle = _current_process()
+        if not kernel32.SetProcessAffinityMask(handle, ctypes.c_void_p(int(mask))):
+            return None
+        return int(mask)
+    except Exception as exc:  # pragma: no cover - platform specific
+        logging.debug("[ComfyUI-RH-TaskQueue] affinity change failed: %s", exc)
+        return None
 
 
 def _set_affinity(cores):
-    """Limit this process to a number of CPU cores. Returns True on success."""
-    if os.name != "nt" or not cores:
-        return False
-    try:
-        import ctypes
-
-        count = os.cpu_count() or 1
-        mask = (1 << min(int(cores), count)) - 1
-        handle = ctypes.windll.kernel32.GetCurrentProcess()
-        ctypes.windll.kernel32.SetProcessAffinityMask(handle, ctypes.c_void_p(mask))
-        return True
-    except Exception as exc:  # pragma: no cover - platform specific
-        logging.debug("[ComfyUI-RH-TaskQueue] affinity change failed: %s", exc)
-        return False
+    """Limit this process to a number of CPU cores. 0 means no limit."""
+    if os.name != "nt":
+        return None
+    return _set_affinity_mask(affinity_mask_for(cores))
 
 
 def _lock_gpu_clocks(level):
@@ -352,6 +505,12 @@ class PowerPolicy:
         self.vram_headroom_mib = int(vram_headroom_mib)
         self.state = {"level": "silent", "since": time.time()}
         self.last_decision = None
+        # A dry run reports what would happen and changes nothing.
+        self.dry_run = False
+        # What this process looked like before the plugin touched it, so a
+        # restore puts the exact original state back instead of guessing.
+        self.original_priority = read_priority_class()
+        self.original_affinity = read_affinity_mask()
 
     # -- reading -----------------------------------------------------------
 
@@ -453,24 +612,131 @@ class PowerPolicy:
 
     # -- applying ----------------------------------------------------------
 
-    def apply(self, decision=None):
-        """Apply the decision. Nothing happens unless it is enabled."""
+    def set_switches(self, apply_enabled=None, allow_global_gpu=None):
+        """Change the two switches that guard the apply layer."""
+        if apply_enabled is not None:
+            self.apply_enabled = bool(apply_enabled)
+        if allow_global_gpu is not None:
+            self.allow_global_gpu = bool(allow_global_gpu)
+        return {
+            "apply_enabled": self.apply_enabled,
+            "allow_global_gpu": self.allow_global_gpu,
+        }
+
+    def _plan(self, decision):
+        """What the apply layer would do. Computes, changes nothing."""
+        mode = decision.get("mode")
+        cores = decision.get("cpu_cores")
+        priority = (
+            BELOW_NORMAL_PRIORITY if mode == "standard" else NORMAL_PRIORITY
+        )
+        return {
+            "applied": False,
+            "dry_run": True,
+            "process": "self",
+            "mode": mode,
+            "priority": priority,
+            "priority_name": PRIORITY_CLASSES.get(priority, "unknown"),
+            "cpu_cores": cores,
+            # The full mode leaves the cores alone, so it reports the mask
+            # this process already has.
+            "affinity_mask": affinity_mask_for(cores) if cores else read_affinity_mask(),
+            "gpu_clock_lock": None,
+            "apply_enabled": bool(self.apply_enabled),
+            "allow_global_gpu": bool(self.allow_global_gpu),
+            "note": (
+                "A dry run only reports. It changes no process and no GPU "
+                "state."
+            ),
+        }
+
+    def apply(self, decision=None, dry_run=None):
+        """Apply the decision to this process. Nothing happens unless enabled.
+
+        The scope is this process and nothing else: its priority and its
+        core count. No other program is touched, no watt limit is set, no
+        power plan is changed and the fan is never addressed.
+        """
         decision = decision or self.last_decision or self.decide()
+        if dry_run is None:
+            dry_run = self.dry_run
+        if dry_run:
+            return self._plan(decision)
         if not self.apply_enabled:
-            return {"applied": False, "reason": "apply-disabled"}
-        results = {"applied": True}
-        results["priority"] = _set_priority(decision["mode"])
-        results["affinity"] = _set_affinity(decision.get("cpu_cores"))
-        if self.allow_global_gpu and decision.get("level"):
-            results["clock_lock"] = _lock_gpu_clocks(decision["level"])
+            return {
+                "applied": False,
+                "reason": "apply-disabled",
+                "process": "self",
+            }
+        mode = decision.get("mode")
+        cores = decision.get("cpu_cores")
+        priority = _set_priority(mode)
+        if cores:
+            mask = _set_affinity(cores)
+        else:
+            # The full mode leaves the core count as it is.
+            mask = read_affinity_mask()
+        results = {
+            "applied": True,
+            "process": "self",
+            "mode": mode,
+            "priority": priority,
+            "priority_name": PRIORITY_CLASSES.get(priority, "unknown"),
+            # What the operating system reports back. None on a machine
+            # whose reader does not work - never a guessed number.
+            "priority_readback": read_priority_class(),
+            "cpu_cores": cores,
+            "affinity_mask": mask,
+            "gpu_clock_lock": None,
+        }
+        if self.allow_global_gpu:
+            # Only ever the clock lock of this GPU. The plugin sets no watt
+            # limit, changes no power plan and never addresses the fan.
+            results["gpu_clock_lock"] = _lock_gpu_clocks(decision.get("level"))
+        logging.info(
+            "[ComfyUI-RH-TaskQueue] power policy applied to this process: "
+            "mode=%s priority=%s cores=%s mask=%s global_gpu=%s",
+            mode,
+            results["priority_name"],
+            cores,
+            mask,
+            bool(self.allow_global_gpu),
+        )
         return results
 
-    def restore(self):
-        """Give the machine back to its normal state."""
-        results = {"restored": True}
-        results["priority"] = _set_priority("full")
-        results["affinity"] = _set_affinity(0)
+    def restore(self, dry_run=None):
+        """Give this process back the state it had before."""
+        if dry_run is None:
+            dry_run = self.dry_run
+        if dry_run:
+            return {
+                "restored": False,
+                "dry_run": True,
+                "process": "self",
+                "priority": self.original_priority,
+                "priority_name": PRIORITY_CLASSES.get(
+                    self.original_priority, "unknown"
+                ),
+                "affinity_mask": self.original_affinity,
+                "gpu_clock_lock_reset": False,
+            }
+        priority = _set_priority_class(self.original_priority)
+        mask = _set_affinity_mask(self.original_affinity)
+        results = {
+            "restored": True,
+            "process": "self",
+            "priority": priority,
+            "priority_name": PRIORITY_CLASSES.get(priority, "unknown"),
+            "affinity_mask": mask,
+            "gpu_clock_lock_reset": False,
+        }
         if self.allow_global_gpu:
             _reset_gpu_clocks()
-            results["clock_lock_reset"] = True
+            results["gpu_clock_lock_reset"] = True
+        logging.info(
+            "[ComfyUI-RH-TaskQueue] power policy restored for this process: "
+            "priority=%s mask=%s",
+            results["priority_name"],
+            mask,
+        )
         return results

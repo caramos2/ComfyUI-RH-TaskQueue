@@ -17,6 +17,7 @@ Release: no tag yet - the release decision is still open
 | Two run buttons | `web/ui/power_buttons.js` | done, unit tested |
 | Run mode and seed settings in the drawer | `web/ui/drawer.js` | done, unit tested |
 | Command line wrapper | `tools/rh-power.ps1` | done, verified against a local mock server |
+| Apply layer - this process only | `backend/power_policy.py` | done, switched on once with real values |
 | Documentation | `README.md`, `README.zh-CN.md`, `CHANGELOG.md` | done |
 
 The test suites are `node --test tests/js` (102 tests) and
@@ -54,8 +55,9 @@ The test suites are `node --test tests/js` (102 tests) and
   notification permission flow and the dispatch with a refreshed prompt have
   not been seen in a real browser yet.
 - **No tag and no release.** The version tag is deliberately left open.
-- **The apply layer has never been switched on.** It is written, guarded and
-  tested, but it stays off until it is asked for explicitly.
+- **The apply layer stays off.** It is written, guarded and tested, and it was
+  switched on once to verify it - but both switches start at false, so it
+  does nothing until it is asked for explicitly.
 - **The command line wrapper was verified against a mock server**, not
   against a live ComfyUI.
 
@@ -90,6 +92,57 @@ backup, for example `backup-<feature>-<yyyyMMdd-HHmmss>/`.
 
 ---
 
+## The apply layer, verified with real values
+
+The apply layer was switched on once, against **this process only**, and the
+result was read back by an independent reader: PowerShell's `Get-Process`,
+which does not go through the API the plugin uses.
+
+| | before | after the apply | after the restore |
+|---|---|---|---|
+| priority class | Normal | BelowNormal | Normal |
+| CPU affinity mask | 16777215 (24 cores) | 255 (8 cores) | 16777215 (24 cores) |
+| GPU clock lock | not set | not set | not set |
+
+The log lines it wrote:
+
+```
+[ComfyUI-RH-TaskQueue] power policy applied to this process: mode=standard priority=below_normal cores=8 mask=255 global_gpu=False
+[ComfyUI-RH-TaskQueue] power policy restored for this process: priority=normal mask=16777215
+```
+
+What the run proves:
+
+- **this process can be adjusted** - the priority and the core count of the
+  process that asked for it really changed,
+- **no other process is touched** - the probe runs in a process of its own,
+  and the test runner kept its own priority and its own cores,
+- **the switches are off by default** - `apply_enabled` and
+  `allow_global_gpu` both start at false, and a request without
+  `apply_enabled` changes nothing at all.
+
+What it never did: it set no watt limit, changed no power plan, addressed no
+fan and locked no GPU clock (`global_gpu=False` throughout). The clock lock
+stays behind `allow_global_gpu`, which was false for the whole run.
+
+### Two defects the verification uncovered
+
+Both were silent - the calls reported success while nothing happened:
+
+1. **The pseudo handle of the current process was truncated.** On a 64 bit
+   Windows that handle is a pointer sized value. Without a declared return
+   type it was cut to 32 bits, so every call that used it worked on a
+   handle that does not exist. The priority change and the core limit had
+   therefore **never taken effect**.
+2. **`GetPriorityClass` does not fill its value out on this machine.** It
+   reports the class in the return value instead. The reader now accepts
+   both shapes and answers "unknown" rather than a wrong number.
+
+A dry run was added for the same reason: "switched off" is now a state that
+can be tested instead of only a promise.
+
+---
+
 ## Where to look first
 
 | Question | File |
@@ -100,3 +153,4 @@ backup, for example `backup-<feature>-<yyyyMMdd-HHmmss>/`.
 | How is the queue paced? | `web/core/queue_manager.js` |
 | What do the new buttons do? | `web/ui/power_buttons.js` |
 | How is it called from a shell? | `tools/rh-power.ps1` |
+| What does the apply layer touch? | `backend/power_policy.py` |

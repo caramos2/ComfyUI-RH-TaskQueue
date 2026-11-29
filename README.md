@@ -39,7 +39,7 @@ those questions:
 ![The plugin run button next to ComfyUI's own run button](docs/screenshots/run-button-en.png)
 
 The plugin registers **no custom nodes** and adds **no dependencies**. It is a
-frontend extension plus thirteen small HTTP routes on the ComfyUI server.
+frontend extension plus fourteen small HTTP routes on the ComfyUI server.
 
 ---
 
@@ -170,6 +170,12 @@ The *Run mode* setting in the drawer decides what the `❄ Run` button
 follows: *Follow the check* (the default, the machine decides), *Standard*
 or *Full load*.
 
+The policy can also lower the priority and the core count of the ComfyUI
+process itself - and of nothing else. That part sits behind two switches
+that are **off by default**: a dry run reports what would happen without
+changing anything, and a restore puts back the exact state the process had
+before.
+
 ### Calling the plugin from an agent
 
 Everything the buttons do is also available over HTTP, so a script or an
@@ -183,6 +189,7 @@ agent can queue work without a browser.
 | `/rh_queue/power/submit` | POST | hand a task over under a chosen mode |
 | `/rh_queue/power/status` | GET | the state of a task handed over that way |
 | `/rh_queue/power/restore` | POST | give the process its normal priority and cores back |
+| `/rh_queue/power/apply` | POST | apply the decision to this process, or only report it |
 
 `/rh_queue/power/submit` takes the same body as ComfyUI's own `/prompt`
 route, so an existing workflow file can be handed over as it is.
@@ -198,6 +205,12 @@ powershell -File tools/rh-power.ps1 -Mode standard
 
 # hand a task over and keep its id
 powershell -File tools/rh-power.ps1 -Submit workflow.api.json -Mode full
+
+# see what the apply layer would do, without doing it
+powershell -File tools/rh-power.ps1 -DryRun
+
+# apply it to the server process only
+powershell -File tools/rh-power.ps1 -Apply
 ```
 
 The script needs no installation and no path of its own; it talks to
@@ -328,6 +341,7 @@ All routes live under `/rh_queue` and are only used by the plugin itself.
 | `/rh_queue/power/submit` | POST | hand a task over under a chosen mode |
 | `/rh_queue/power/status` | GET | the state of a task handed over that way |
 | `/rh_queue/power/restore` | POST | give the process its normal priority and cores back |
+| `/rh_queue/power/apply` | POST | apply the decision to this process, or only report it |
 
 **The backend stores no task state, runs no queue and keeps no outputs.**
 Those always come from ComfyUI's own API.
@@ -363,6 +377,10 @@ it only adjusts its own process.
 - The readings are only as good as `nvidia-smi`. When it is missing or
   reports nothing, the policy holds its current state and says so instead of
   guessing.
+- The apply layer only ever touches the ComfyUI process: its priority and
+  its core count. It never touches another program, never sets a watt
+  limit, never changes the power plan and never addresses the fan. Both
+  switches are off by default, so out of the box nothing is changed at all.
 
 ---
 

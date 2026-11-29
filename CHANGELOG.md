@@ -28,10 +28,13 @@ HTTP plus command line path for agents.
   follows (*Follow the check*, *Standard* or *Full load*) and what happens to
   the seed of a queued task (*Fresh each run*, *Follow the canvas* or *Keep
   it*).
-- **Agent routes** - six new routes under `/rh_queue`: read and set the run
+- **Agent routes** - seven new routes under `/rh_queue`: read and set the run
   mode, run a precheck before a submission, hand a task over under a chosen
-  mode, ask for the state of such a task, and restore the normal priority and
-  core count.
+  mode, ask for the state of such a task, restore the normal priority and
+  core count, and apply the decision to the process.
+- **A dry run for the apply layer** - the apply layer can report what it
+  would do without changing anything, so "switched off" is a state that can
+  be tested and not only a promise.
 - **Command line wrapper** - `tools/rh-power.ps1` is a thin client for those
   routes, so a script or an agent can queue work without a browser.
 - **In-page toast** - while the browser has not granted the notification

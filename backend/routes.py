@@ -392,6 +392,27 @@ def register_routes(routes, store: DurationStore, policy=None):
             return _json(result, status=400)
         return _json(policy.status())
 
+    @routes.post("/rh_queue/power/apply")
+    async def rh_power_apply(request):
+        """Apply the decision to this process - or only report it.
+
+        The body may carry "dry_run" to see what would happen without
+        changing anything. Both switches are off by default, so a request
+        that does not carry "apply_enabled" changes nothing at all.
+        """
+        payload = await _read_json(request)
+        if payload is None:
+            payload = {}
+        if not isinstance(payload, dict):
+            return _json({"error": "invalid json body"}, status=400)
+        policy.set_switches(
+            apply_enabled=payload.get("apply_enabled"),
+            allow_global_gpu=payload.get("allow_global_gpu"),
+        )
+        result = policy.apply(dry_run=bool(payload.get("dry_run")))
+        result["switches"] = policy.set_switches()
+        return _json(result)
+
     @routes.get("/rh_queue/policy/precheck")
     async def rh_policy_precheck(request):
         """What the machine looks like right now. Reads only."""

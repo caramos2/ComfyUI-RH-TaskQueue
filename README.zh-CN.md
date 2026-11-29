@@ -24,7 +24,7 @@ ComfyUI 对你正在做的事其实几乎不交代什么。队列只是角落里
 
 ![插件运行键与 ComfyUI 原生运行键](docs/screenshots/run-button-en.png)
 
-插件**不注册任何自定义节点**，也**不引入任何依赖**。它就是一个前端扩展，加上 ComfyUI 服务端上的十三条小路由。
+插件**不注册任何自定义节点**，也**不引入任何依赖**。它就是一个前端扩展，加上 ComfyUI 服务端上的十四条小路由。
 
 ---
 
@@ -125,6 +125,10 @@ ComfyUI 原生的 *Queue Prompt* 是把工作流直接交给服务端排队的�
 
 抽屉里的**运行档位**决定 `❄ 运行` 键跟随哪一档：*跟随自检*（默认，由机器决定）、*标准*、*满负荷*。
 
+策略还能降低 ComfyUI 进程本身的优先级与核数 —— 仅此而已，不碰其它程序。
+这部分受两个开关约束，**默认都是关的**：dry-run 只报告会做什么、不动任何状态，
+restore 则把进程精确还原到改动之前的样子。
+
 ### 从 agent 调用插件
 
 按钮能做的事都有对应的 HTTP 路由，脚本或 agent 不开浏览器也能派活。
@@ -137,6 +141,7 @@ ComfyUI 原生的 *Queue Prompt* 是把工作流直接交给服务端排队的�
 | `/rh_queue/power/submit` | POST | 以指定档位提交任务 |
 | `/rh_queue/power/status` | GET | 查询这样提交的任务的状态 |
 | `/rh_queue/power/restore` | POST | 把本进程的优先级与核数恢复原样 |
+| `/rh_queue/power/apply` | POST | 把决策施加到本进程，或只做报告 |
 
 `/rh_queue/power/submit` 接受与 ComfyUI 原生 `/prompt` 相同的请求体，现成的工作流文件可以直接提交。
 
@@ -151,6 +156,12 @@ powershell -File tools/rh-power.ps1 -Mode standard
 
 # 提交一个任务并拿到它的 id
 powershell -File tools/rh-power.ps1 -Submit workflow.api.json -Mode full
+
+# 看看施加层会做什么，但不动手
+powershell -File tools/rh-power.ps1 -DryRun
+
+# 只对服务端进程施加
+powershell -File tools/rh-power.ps1 -Apply
 ```
 
 脚本无需安装，也没有自己的路径：默认连 `http://127.0.0.1:8188`，可用 `-Server` 改。机器上禁止运行未签名脚本时，在那一次调用里加上 `-ExecutionPolicy Bypass` 即可。
@@ -254,6 +265,7 @@ window.RHTaskQueue.announce({
 | `/rh_queue/power/submit` | POST | 以指定档位提交任务 |
 | `/rh_queue/power/status` | GET | 查询这样提交的任务的状态 |
 | `/rh_queue/power/restore` | POST | 把本进程的优先级与核数恢复原样 |
+| `/rh_queue/power/apply` | POST | 把决策施加到本进程，或只做报告 |
 
 **后端不存任务状态、不做队列、不存输出** —— 那些一律来自 ComfyUI 原生接口。
 
@@ -277,6 +289,8 @@ window.RHTaskQueue.announce({
   把本进程降优先级限核 —— 并且如实报告，而不是声称有它并没有的瓦数墙。
 - 读数准不准取决于 `nvidia-smi`。它不在 PATH 或输出异常时，策略保持现状并如实说明，
   不会盲猜。
+- 施加层只碰 ComfyUI 进程本身：它的优先级与核数。不碰其它程序、不设瓦数上限、
+  不改电源计划、不碰风扇。两个开关默认都是关的，所以开箱即用时什么都不会被改。
 
 ---
 

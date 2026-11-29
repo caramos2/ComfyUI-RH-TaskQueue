@@ -33,7 +33,9 @@ param(
     [string]$Submit,
     [string]$Status,
     [switch]$Precheck,
-    [switch]$Restore
+    [switch]$Restore,
+    [switch]$Apply,
+    [switch]$DryRun
 )
 
 $ErrorActionPreference = 'Stop'
@@ -116,6 +118,16 @@ if ($Submit) {
 
 if ($Restore -or $Action -eq 'restore') {
     Write-Json (Invoke-Route -Method POST -Path '/rh_queue/power/restore' -Body @{})
+    $didSomething = $true
+}
+
+if ($Apply -or $DryRun) {
+    # The apply layer only ever touches the server process itself. The GPU
+    # clock lock stays off from here, whatever the server has stored.
+    $switches = @{ apply_enabled = [bool]$Apply; allow_global_gpu = $false }
+    if ($Mode) { $switches['mode'] = $Mode }
+    Write-Json (Invoke-Route -Method POST -Path '/rh_queue/policy' -Body $switches)
+    Write-Json (Invoke-Route -Method POST -Path '/rh_queue/power/apply' -Body @{ dry_run = [bool]$DryRun })
     $didSomething = $true
 }
 
