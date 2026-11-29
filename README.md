@@ -30,13 +30,16 @@ those questions:
 - **a queue you control** - a green `❄ Run` button next to ComfyUI's own run
   button that submits into the plugin's queue, where the waiting tasks are
   visible, cancellable, and capped by a limit you choose,
+- **run modes that fit the machine** - a `🌙 Low power` and a `☀ Full load`
+  button next to it, so a background batch can stay out of the way of a game
+  that is running at the same time,
 - **an interface in your language** - English and Simplified Chinese, picked
   from the browser language or pinned in the drawer.
 
 ![The plugin run button next to ComfyUI's own run button](docs/screenshots/run-button-en.png)
 
 The plugin registers **no custom nodes** and adds **no dependencies**. It is a
-frontend extension plus seven small HTTP routes on the ComfyUI server.
+frontend extension plus thirteen small HTTP routes on the ComfyUI server.
 
 ---
 
@@ -82,7 +85,7 @@ Open the drawer with the vertical **Task Queue** tab on the right edge.
 |---|---|
 | Header | the data source in use (*Jobs API mode* / *Legacy mode*) and whether cancelling is supported |
 | Three counters | **Running**, **Backend queue**, **Plugin queue** - three separate numbers, never mixed up |
-| Controls | pre-submit limit, auto dispatch, sound, notifications, *Add to task queue*, *Test sound*, language |
+| Controls | pre-submit limit, auto dispatch, sound, notifications, run mode, seed, *Add to task queue*, *Test sound*, language |
 | Filters | All / Running / Queued / Done / Failed |
 
 ### The green ❄ Run button
@@ -94,21 +97,112 @@ about a second and a tooltip explains what it does.
 
 Pressing it:
 
-1. **freezes the canvas** into a snapshot - a deep copy of the API prompt and
-   the workflow, taken at the instant you press the button,
+1. **takes a snapshot** of the canvas - a deep copy of the API prompt and the
+   workflow, taken at the instant you press the button. The resolution and
+   the duration stay as they are; every other parameter is read again when
+   the task is dispatched,
 2. **puts that snapshot into the plugin's queue**, where the task waits until a
    pre-submit slot is free,
 3. **shows the waiting count** on the button badge, and the waiting task in the
    drawer, where it can be cancelled.
 
-Because the snapshot is a copy, later edits to the canvas cannot change what a
-queued task runs with - and because the queue lives in IndexedDB, a page
-reload does not lose it.
+The resolution and the duration of a queued task are the ones it had when you
+queued it, and the seed is a new one for every run. Every other parameter is
+read from the canvas when the task is handed over, so a workflow can still be
+refined while a batch is running. The queue itself lives in IndexedDB, so a
+page reload does not lose it.
 
 ComfyUI's own *Queue Prompt* button hands the workflow straight to the server,
 where it waits in the server's queue. The difference is not the parameters -
 ComfyUI captures those when it accepts a prompt - but **control**: the plugin
 queue lets you hold tasks back, see them and cancel them.
+
+### What a queued task runs with
+
+Freezing everything was wrong in one place: a frozen seed means every run of
+the same workflow produces the same picture. A queued task therefore keeps
+only what should not change:
+
+| Part | Where it comes from |
+|---|---|
+| resolution and duration | the moment you queued the task |
+| the seed | a fresh one for every run |
+| every other parameter | the canvas, read when the task is dispatched |
+
+The *Seed* setting in the drawer decides what happens to the seed:
+*Fresh each run* (the default), *Follow the canvas* or *Keep it*.
+
+### The 🌙 and ☀ buttons
+
+Two more buttons sit next to the run button. They queue a task the same way
+and keep the same parameters - they only differ in how the queue behaves
+while the task is waiting:
+
+| Button | Mode | What it does |
+|---|---|---|
+| `❄ Run` | follow | the queue uses the mode set in the drawer |
+| `🌙 Low power` | standard | one task at a time, and a pause between two handovers |
+| `☀ Full load` | full | as many slots as the free video memory allows |
+
+The full load mode is still bound by the heat guard and the video memory
+guard - it never goes past them.
+
+### Run modes and the power policy
+
+The plugin reads the machine before it dispatches anything: the GPU
+temperature, the video memory in use and the other programs that use the
+GPU. From those readings it decides how the queue should behave.
+
+| Reading | Effect |
+|---|---|
+| another program uses the GPU | the queue settles down to one slot |
+| the GPU is hot | the queue settles down and waits for the machine to cool down |
+| less than 4 GB of video memory are free | the dispatch pauses until there is room again |
+
+**There is no watt limit here.** On a laptop GPU under WDDM the power limit
+cannot be set from a script, and the fan speed can neither be read nor set.
+What the plugin can do is keep the queue small, leave a pause between two
+handovers and slow the process down - and the readings say so instead of
+pretending to set a watt wall. The real power ceiling belongs to the
+laptop's own control software and stays a manual choice.
+
+The *Run mode* setting in the drawer decides what the `❄ Run` button
+follows: *Follow the check* (the default, the machine decides), *Standard*
+or *Full load*.
+
+### Calling the plugin from an agent
+
+Everything the buttons do is also available over HTTP, so a script or an
+agent can queue work without a browser.
+
+| Route | Method | Purpose |
+|---|---|---|
+| `/rh_queue/policy` | GET | the current mode, the readings and the decision behind them |
+| `/rh_queue/policy` | POST | set the mode (`auto`, `standard`, `full`) |
+| `/rh_queue/policy/precheck` | GET | read the machine and get a recommendation - changes nothing |
+| `/rh_queue/power/submit` | POST | hand a task over under a chosen mode |
+| `/rh_queue/power/status` | GET | the state of a task handed over that way |
+| `/rh_queue/power/restore` | POST | give the process its normal priority and cores back |
+
+`/rh_queue/power/submit` takes the same body as ComfyUI's own `/prompt`
+route, so an existing workflow file can be handed over as it is.
+
+The same routes are wrapped in a small command line script:
+
+```powershell
+# what does the machine look like right now?
+powershell -File tools/rh-power.ps1 -Precheck
+
+# run in the low power mode from now on
+powershell -File tools/rh-power.ps1 -Mode standard
+
+# hand a task over and keep its id
+powershell -File tools/rh-power.ps1 -Submit workflow.api.json -Mode full
+```
+
+The script needs no installation and no path of its own; it talks to
+`http://127.0.0.1:8188` unless `-Server` says otherwise. On a machine that
+blocks unsigned scripts, add `-ExecutionPolicy Bypass` to that one call.
 
 ### Pre-submit limit
 
@@ -228,9 +322,20 @@ All routes live under `/rh_queue` and are only used by the plugin itself.
 | `/rh_queue/history/{signature}` | DELETE | delete one duration record |
 | `/rh_queue/workflow_titles` | GET | graph id to workflow title map |
 | `/rh_queue/reveal` | POST | open the output folder in the file explorer |
+| `/rh_queue/policy` | GET | the current run mode, the readings and the decision |
+| `/rh_queue/policy` | POST | set the run mode |
+| `/rh_queue/policy/precheck` | GET | read the machine and get a recommendation |
+| `/rh_queue/power/submit` | POST | hand a task over under a chosen mode |
+| `/rh_queue/power/status` | GET | the state of a task handed over that way |
+| `/rh_queue/power/restore` | POST | give the process its normal priority and cores back |
 
 **The backend stores no task state, runs no queue and keeps no outputs.**
 Those always come from ComfyUI's own API.
+
+The power routes are meant to be called from outside as well - from a script
+or an agent - and the command line wrapper in `tools/` is a thin client for
+them. The backend never starts or stops ComfyUI and never touches a port:
+it only adjusts its own process.
 
 ---
 
@@ -250,6 +355,14 @@ Those always come from ComfyUI's own API.
   summaries only; it is not an output archive.
 - On a backend without a per-job cancel API, the *Cancel* button reports that
   cancelling is not supported instead of pretending to succeed.
+- The power policy **cannot set a watt limit and cannot touch the fan**. On a
+  laptop GPU the power limit is not scriptable and the fan speed is not
+  readable. The policy limits the concurrency, leaves a pause between two
+  handovers and lowers the priority and the core count of the process - and
+  it reports that honestly instead of claiming a power wall it does not have.
+- The readings are only as good as `nvidia-smi`. When it is missing or
+  reports nothing, the policy holds its current state and says so instead of
+  guessing.
 
 ---
 
@@ -278,19 +391,22 @@ Two self-test workflows ship with the plugin:
 ComfyUI-RH-TaskQueue/
 ├── __init__.py                  # WEB_DIRECTORY + backend route registration
 ├── backend/
-│   ├── routes.py                # the seven /rh_queue/* routes
+│   ├── routes.py                # the thirteen /rh_queue/* routes
 │   ├── duration_store.py        # SQLite (WAL + transactions + idempotency)
-│   └── fingerprint.py           # signature format validation
+│   ├── fingerprint.py           # signature format validation
+│   └── power_policy.py          # read the machine, decide, apply (off)
 ├── web/
 │   ├── rh_task_queue.js         # the only file that registers an extension
 │   ├── core/                    # api_client, task_model, task_store,
 │   │                            # queue_manager, event_bridge, fingerprint,
-│   │                            # snapshot, notifier, notify_hub, settings,
-│   │                            # i18n
+│   │                            # snapshot, lock_policy, notifier,
+│   │                            # notify_hub, settings, i18n
 │   ├── locales/                 # zh-CN.js, en.js
 │   ├── adapters/                # jobs_api, legacy_api
 │   └── ui/                      # drawer, task_card, timing_text,
-│                                # run_button, output_preview, styles
+│                                # run_button, power_buttons, toast,
+│                                # output_preview, styles
+├── tools/                       # rh-power.ps1, the command line wrapper
 ├── tests/                       # pytest + node:test + end-to-end script
 ├── example_workflows/
 └── docs/
@@ -320,6 +436,9 @@ translation fails the tests instead of blanking a label. See
 | No chime | browsers block audio until the user interacts - press *Test sound* once |
 | No desktop notification | notifications have to be enabled and granted; a denied permission is not asked again |
 | The run button is missing | the button is inserted next to ComfyUI's own run button; if ComfyUI re-renders the toolbar, the plugin puts it back automatically |
+| The `🌙` and `☀` buttons are missing | they are inserted after the run button; if ComfyUI re-renders the toolbar, reload the page |
+| The queue never dispatches | the video memory headroom may be too small - the drawer says so; check `/rh_queue/policy/precheck` |
+| The command line script is blocked | the machine blocks unsigned scripts - run it with `-ExecutionPolicy Bypass` for that call |
 
 ---
 

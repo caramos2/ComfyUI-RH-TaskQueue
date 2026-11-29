@@ -7,7 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Nothing yet.
+Low power and full load run modes, a partial freeze for queued tasks, and an
+HTTP plus command line path for agents.
+
+### Added
+
+- **Desktop notification permission** - the browser only grants it from inside
+  a user gesture, so the first click anywhere in ComfyUI asks for it. A
+  denied permission explains itself in the drawer, and an in-page toast takes
+  over while the notification bar is not available yet.
+- **Power policy** - a backend layer that reads the GPU temperature, the
+  video memory and the other programs that use the GPU, and turns those
+  readings into a decision: how many tasks may be in flight, how long to wait
+  between two handovers, and how far the process is slowed down.
+- **Two run buttons** - a `🌙 Low power` and a `☀ Full load` button next to
+  the run button. They queue a task like the run button does and only differ
+  in how the queue behaves while it waits. The full load mode is still bound
+  by the heat guard and the video memory guard.
+- **Run mode and seed settings** - the drawer decides what the run button
+  follows (*Follow the check*, *Standard* or *Full load*) and what happens to
+  the seed of a queued task (*Fresh each run*, *Follow the canvas* or *Keep
+  it*).
+- **Agent routes** - six new routes under `/rh_queue`: read and set the run
+  mode, run a precheck before a submission, hand a task over under a chosen
+  mode, ask for the state of such a task, and restore the normal priority and
+  core count.
+- **Command line wrapper** - `tools/rh-power.ps1` is a thin client for those
+  routes, so a script or an agent can queue work without a browser.
+- **In-page toast** - while the browser has not granted the notification
+  permission, a task that ends is announced in the corner of the page.
+
+### Changed
+
+- **The freeze is now a partial freeze.** A queued task keeps the resolution
+  and the duration it was submitted with, gets a fresh seed for every run and
+  reads every other parameter from the canvas when it is dispatched. A fully
+  frozen snapshot kept the seed of the submission, so every run of the same
+  workflow produced the same picture.
+- The queue pauses itself when less than 4 GB of video memory are free, and
+  waits between two handovers in the low power mode.
+
+### Fixed
+
+- Two parallel dispatches could hand the same task over twice. The dispatch
+  is serialised now, and a task is claimed for the duration of its handover.
 
 ## [0.2.0] - 2026-11-28
 
