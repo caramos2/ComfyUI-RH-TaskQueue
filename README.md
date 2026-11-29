@@ -395,7 +395,15 @@ python -m pytest tests -q
 
 # End-to-end check - needs ComfyUI on 127.0.0.1:8188
 node tests/verify/verify_duration.mjs
+
+# Verify the low power run mode in a real browser - needs ComfyUI running
+node tools/rh-verify.mjs
 `@
+
+The last command starts a browser of its own, drives the real page with
+real mouse clicks and prints one PASS or FAIL line per item. The items that
+need a human - the notification permission and the sound - are listed in
+[docs/handoff/2026-11-29-browser-checklist.md](docs/handoff/2026-11-29-browser-checklist.md).
 
 Two self-test workflows ship with the plugin:
 

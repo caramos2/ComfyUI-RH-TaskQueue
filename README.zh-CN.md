@@ -305,7 +305,14 @@ python -m pytest tests -q
 
 # 端到端（需要 ComfyUI 在 127.0.0.1:8188 上跑着）
 node tests/verify/verify_duration.mjs
+
+# 在真实浏览器里复验低功耗运行（需要 ComfyUI 在跑）
+node tools/rh-verify.mjs
 `@
+
+最后这条命令会自己起一个浏览器、用真实鼠标点击驱动真实页面，每一项打一行
+PASS 或 FAIL。需要人来看的两项（通知授权与提示音）列在
+[docs/handoff/2026-11-29-browser-checklist.md](docs/handoff/2026-11-29-browser-checklist.md)。
 
 仓库自带两个自检工作流：
 

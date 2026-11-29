@@ -6,6 +6,24 @@ Release: no tag yet - the release decision is still open
 
 ---
 
+## How to verify it in one command
+
+```powershell
+node tools/rh-verify.mjs
+```
+
+It needs ComfyUI to be running - it never starts it and never stops it,
+because the server belongs to the user's own launcher. The command starts a
+browser of its own, drives the real page with real mouse clicks, checks the
+server half and the browser half, and prints one PASS or FAIL line per item
+followed by a summary. The exit code is 0 when everything passed.
+
+The items that a human has to do - the permission bubble and the sound -
+are listed in `docs/handoff/2026-11-29-browser-checklist.md`, together
+with what to click and what to look for in every one of them.
+
+---
+
 ## What is done
 
 | Part | Where | State |
@@ -17,6 +35,7 @@ Release: no tag yet - the release decision is still open
 | Two run buttons | `web/ui/power_buttons.js` | done, unit tested |
 | Run mode and seed settings in the drawer | `web/ui/drawer.js` | done, unit tested |
 | Command line wrapper | `tools/rh-power.ps1` | done, verified against a local mock server |
+| Browser verification | `tools/rh-verify.mjs` + the checklist | done, driven against a local mock server |
 | Apply layer - this process only | `backend/power_policy.py` | done, switched on once with real values |
 | Documentation | `README.md`, `README.zh-CN.md`, `CHANGELOG.md` | done |
 
@@ -65,19 +84,13 @@ The test suites are `node --test tests/js` (102 tests) and
 
 ## Next steps
 
-1. Start ComfyUI, reload the page and open the drawer.
-2. Check that the `🌙` and `☀` buttons appear next to the run button and
-   that each of them queues a task.
-3. Check the two new selects in the drawer - the run mode and the seed - and
-   that changing them takes effect.
-4. Check the notification permission flow: the first click has to ask for
-   the permission, and a denied permission has to explain itself.
-5. Watch a dispatch with the queue open: the resolution and the duration of
-   the queued task have to stay the ones from the submit, the seed has to
-   change, and the other parameters have to follow the canvas.
-6. Run `tools/rh-power.ps1 -Precheck` against the live server and compare
-   the readings with `nvidia-smi`.
-7. Only then decide about the tag and the release.
+1. Start ComfyUI with the user's own launcher.
+2. Run `node tools/rh-verify.mjs` and read the PASS and FAIL lines.
+3. Work through the two items a human has to do in
+   `docs/handoff/2026-11-29-browser-checklist.md`: the permission bubble
+   and the sound.
+4. Compare `tools/rh-power.ps1 -Precheck` with `nvidia-smi`.
+5. Only then decide about the tag and the release.
 
 ---
 
@@ -153,4 +166,5 @@ can be tested instead of only a promise.
 | How is the queue paced? | `web/core/queue_manager.js` |
 | What do the new buttons do? | `web/ui/power_buttons.js` |
 | How is it called from a shell? | `tools/rh-power.ps1` |
+| How is it verified in a browser? | `tools/rh-verify.mjs` |
 | What does the apply layer touch? | `backend/power_policy.py` |

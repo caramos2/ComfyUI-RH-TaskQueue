@@ -39,6 +39,10 @@ HTTP plus command line path for agents.
   routes, so a script or an agent can queue work without a browser.
 - **In-page toast** - while the browser has not granted the notification
   permission, a task that ends is announced in the corner of the page.
+- **One command to verify it** - `node tools/rh-verify.mjs` starts a browser
+  of its own, drives the real page with real mouse clicks and prints one
+  PASS or FAIL line per item. The items that need a human - the permission
+  bubble and the sound - are listed in a checklist next to it.
 
 ### Changed
 
