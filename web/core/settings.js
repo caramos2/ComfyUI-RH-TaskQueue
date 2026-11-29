@@ -20,6 +20,10 @@ export const DEFAULTS = {
   // browser permission is requested from the first user gesture.
   notifyEnabled: true,
   notifyOnFailure: true,
+  // random = a fresh seed per run, canvas = follow the canvas, fixed = keep it
+  seedPolicy: 'random',
+  // The global run mode the plain run button follows: auto, standard or full
+  policyMode: 'auto',
   filter: 'all',
   drawerOpen: false,
   drawerWidth: 380,

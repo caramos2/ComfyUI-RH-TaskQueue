@@ -14,6 +14,8 @@
 import { i18n as sharedI18n } from '../core/i18n.js';
 
 const STYLE_ID = 'rh-taskqueue-run-button-style';
+
+export { CSS as RUN_BUTTON_CSS };
 const TOOLTIP_DELAY_MS = 700;
 const HIDE_DELAY_MS = 120;
 const FLASH_MS = 1800;

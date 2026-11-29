@@ -92,6 +92,23 @@ export const en = {
   'run.flash.failed': 'Submit failed',
   'run.flash.queuedDefault': 'Added to queue',
 
+  'run.policy': 'Run mode',
+  'run.policyFollow': 'Follow the check',
+  'run.policyStandard': 'Standard',
+  'run.policyFull': 'Full load',
+  'run.policyPaused': 'Not enough video memory left - the dispatch is paused',
+  'run.powerLow': 'Low power',
+  'run.powerLowTip':
+    'Low power run: one task at a time with a pause between two dispatches, leaving the CPU to the foreground program.',
+  'run.powerFull': 'Full load',
+  'run.powerFullTip':
+    'Full load run: concurrency and pacing follow the free video memory, still bound by the heat and the memory guard.',
+
+  'seed.policy': 'Seed',
+  'seed.policyRandom': 'Fresh each run',
+  'seed.policyCanvas': 'Follow the canvas',
+  'seed.policyFixed': 'Keep it',
+
   'notify.successTitle': 'ComfyUI task finished',
   'notify.successBody': 'Took {duration} · {count} output(s)',
   'notify.failureTitle': 'ComfyUI task failed',

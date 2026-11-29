@@ -193,6 +193,21 @@ export class ApiClient {
     return this._get(serverUrl('/history/' + encodeURIComponent(id)));
   }
 
+  /** The current power policy of the plugin. */
+  policy() {
+    return this._get(serverUrl('/rh_queue/policy'));
+  }
+
+  /** What the machine looks like right now. Reads only. */
+  policyPrecheck() {
+    return this._get(serverUrl('/rh_queue/policy/precheck'));
+  }
+
+  /** Set the power mode: auto, standard or full. */
+  setPolicyMode(mode) {
+    return this._post(serverUrl('/rh_queue/policy'), { mode });
+  }
+
   /**
    * Submit a workflow snapshot to ComfyUI.
    *

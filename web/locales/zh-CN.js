@@ -94,6 +94,23 @@ export const zhCN = {
   'run.flash.failed': '提交失败',
   'run.flash.queuedDefault': '已加入队列',
 
+  'run.policy': '运行档位',
+  'run.policyFollow': '跟随自检',
+  'run.policyStandard': '标准',
+  'run.policyFull': '满负荷',
+  'run.policyPaused': '显存余量不足，派发已暂停',
+  'run.powerLow': '低功耗',
+  'run.powerLowTip':
+    '低功耗运行：只留一个任务在跑，两次派发之间留出间隔，把 CPU 让给前台程序。',
+  'run.powerFull': '满负荷',
+  'run.powerFullTip':
+    '满负荷运行：按显存余量放开并发与节流，仍受温度与显存守护约束。',
+
+  'seed.policy': '种子策略',
+  'seed.policyRandom': '每次随机',
+  'seed.policyCanvas': '跟随画布',
+  'seed.policyFixed': '固定不变',
+
   'notify.successTitle': 'ComfyUI 任务已完成',
   'notify.successBody': '耗时 {duration} · 输出 {count} 项',
   'notify.failureTitle': 'ComfyUI 任务执行失败',

@@ -28,11 +28,31 @@ function nowMs() {
 }
 
 export class QueueManager {
-  constructor({ apiClient, taskStore, settings, onChange }) {
+  constructor({ apiClient, taskStore, settings, onChange, refreshSnapshot }) {
     this.apiClient = apiClient;
     this.taskStore = taskStore;
     this.settings = settings;
     this.onChange = onChange || (() => {});
+    // Called right before a task is handed to ComfyUI. It returns the
+    // prompt the task really runs with.
+    this.refreshSnapshot = refreshSnapshot || null;
+    // The power policy may lower the pre-submit limit and slow the
+    // dispatch down, so the queue never outruns the machine.
+    this.policy = {
+      concurrency: 0,
+      throttleSeconds: 0,
+      mode: 'auto',
+      level: 'silent',
+      paused: false,
+    };
+    // The decision of every explicit mode, so a task that asks for the
+    // standard or the full load gets exactly that.
+    this.modePolicies = {};
+    // The moment of the last handover to ComfyUI.
+    this.lastDispatchAt = 0;
+    // The tasks that are being handed over right now. A slow handover must
+    // not be started a second time by a dispatch that runs in parallel.
+    this.submitting = new Set();
     this.records = new Map();
     this.tabId = makeId();
     this.timer = null;
@@ -227,10 +247,13 @@ export class QueueManager {
       signature_version: signatureVersion,
       notified: false,
       queuePosition: null,
+      policy: (snapshot && snapshot.policy) || 'follow',
       snapshot: {
         prompt,
         workflow: (snapshot && snapshot.workflow) || null,
         extraData: (snapshot && snapshot.extraData) || null,
+        locked: (snapshot && snapshot.locked) || {},
+        seedPolicy: (snapshot && snapshot.seedPolicy) || 'random',
       },
     };
     this.records.set(record.id, record);
@@ -261,7 +284,9 @@ export class QueueManager {
   }
 
   nextQueued() {
-    const queued = this.getLocalTasks().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    const queued = this.getLocalTasks()
+      .filter((record) => !this.submitting.has(record.id))
+      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
     return queued.length ? queued[0] : null;
   }
 
@@ -286,31 +311,175 @@ export class QueueManager {
     }
   }
 
+  /**
+   * The power policy may lower the limit and slow the dispatch down.
+   *
+   * The backend speaks snake_case, the frontend speaks camelCase, so both
+   * spellings are accepted - a mismatch here would silently switch the
+   * pacing off.
+   */
+  setPolicy(policy) {
+    if (!policy) return this.policy;
+    this.policy = this._readDecision(policy);
+    return this.policy;
+  }
+
+  /**
+   * The decisions of the explicit modes.
+   *
+   * They are read from the same reading, so the standard and the full load
+   * of one moment stay comparable.
+   */
+  setModePolicies(decisions) {
+    if (!decisions || typeof decisions !== 'object') return this.modePolicies;
+    for (const [mode, decision] of Object.entries(decisions)) {
+      if (!decision) continue;
+      this.modePolicies[mode] = this._readDecision(decision);
+    }
+    return this.modePolicies;
+  }
+
+  _readDecision(decision) {
+    const throttle =
+      decision.throttleSeconds !== undefined
+        ? decision.throttleSeconds
+        : decision.throttle_seconds;
+    return {
+      concurrency: Number(decision.concurrency) || 0,
+      throttleSeconds: Number(throttle) || 0,
+      mode: decision.mode || 'auto',
+      level: decision.level || 'silent',
+      paused: Boolean(decision.paused),
+    };
+  }
+
+  /**
+   * The decision that governs a task.
+   *
+   * A task that carries its own policy uses that one; a task that follows
+   * the current policy uses the global decision.
+   */
+  decisionFor(record) {
+    const mode = record && record.policy;
+    if (mode === 'standard' || mode === 'full') {
+      const override = this.modePolicies[mode];
+      if (override) return override;
+    }
+    return this.policy;
+  }
+
+  /**
+   * Hand the queued tasks over to ComfyUI.
+   *
+   * Only one dispatch runs at a time: two parallel dispatches would both
+   * see the same free slot and hand over more tasks than the policy
+   * allows.
+   */
   async dispatch() {
+    this.dispatchChain = (this.dispatchChain || Promise.resolve()).then(
+      () => this._dispatch(),
+      () => this._dispatch(),
+    );
+    return this.dispatchChain;
+  }
+
+  async _dispatch() {
     if (this.settings.get('paused')) return;
     if (!this.isLeader()) return;
     await this.mergeFromStore();
-    const limit = Math.max(1, Number(this.settings.get('preSubmitLimit')) || 1);
+    // The task at the head of the queue decides how the dispatch behaves:
+    // a low power task paces the queue even when the global policy is
+    // permissive, and a full load task may use more slots.
+    const head = this.nextQueued();
+    const decision = this.decisionFor(head);
+    // Not enough video memory left: nothing is dispatched until the
+    // machine has room again.
+    if (decision.paused) return;
+    let limit = Math.max(1, Number(this.settings.get('preSubmitLimit')) || 1);
+    if (decision.concurrency > 0) limit = Math.min(limit, decision.concurrency);
     let guard = 0;
     while (this.inFlightCount() < limit && guard < 16) {
       guard += 1;
       const next = this.nextQueued();
       if (!next) break;
+      // The pause between two handovers: the GPU is not hammered with back
+      // to back tasks.
+      await this._waitForPace(this.decisionFor(next).throttleSeconds);
       await this.submit(next);
     }
   }
 
+  /**
+   * Wait until the pause between two handovers has passed.
+   *
+   * The pause is measured from the last handover, so a queue of short
+   * tasks slows down while a long task does not add an empty wait.
+   */
+  async _waitForPace(throttleSeconds) {
+    const throttle = Number(throttleSeconds) || 0;
+    if (throttle <= 0) return false;
+    const elapsed = (Date.now() - (this.lastDispatchAt || 0)) / 1000;
+    if (elapsed >= throttle) return false;
+    await new Promise((resolve) => setTimeout(resolve, (throttle - elapsed) * 1000));
+    return true;
+  }
+
+  /**
+   * Hand a task over to ComfyUI.
+   *
+   * The task is claimed for the duration of the call: a dispatch that runs
+   * in parallel must not hand the same task over a second time.
+   */
   async submit(record) {
+    if (this.submitting.has(record.id)) return null;
+    this.submitting.add(record.id);
+    try {
+      return await this._submit(record);
+    } finally {
+      this.submitting.delete(record.id);
+    }
+  }
+
+  async _submit(record) {
     const snapshot = record.snapshot || {};
+    let prompt = snapshot.prompt;
+    // The stored snapshot only carries the locked fields; the rest is read
+    // from the canvas at this moment, right before the task is handed over.
+    if (typeof this.refreshSnapshot === 'function') {
+      try {
+        const refreshed = await this.refreshSnapshot(record);
+        if (refreshed && refreshed.prompt) prompt = refreshed.prompt;
+      } catch (err) {
+        console.warn(
+          '[rh_queue] snapshot refresh failed, using the stored one:',
+          err && err.message,
+        );
+      }
+    }
     try {
       const { promptId } = await this.apiClient.submitPrompt({
-        prompt: snapshot.prompt,
+        prompt,
         workflow: snapshot.workflow,
       });
       if (!promptId) throw new Error('ComfyUI did not return a prompt_id');
       const submittedAt = nowMs();
+      // The moment of the handover, so the pace between two of them can be
+      // measured.
+      this.lastDispatchAt = submittedAt;
+      // The signature belongs to the prompt that really runs.
+      let signature = record.signature;
+      let signatureVersion = record.signature_version;
+      try {
+        const computed = computeSignature(prompt);
+        signature = computed.signature;
+        signatureVersion = computed.signature_version;
+      } catch (err) {
+        /* the queue works fine without a signature */
+      }
       const next = Object.assign({}, record, {
         id: promptId,
+        signature,
+        signature_version: signatureVersion,
         localId: record.id,
         status: STATUS.BACKEND_PENDING,
         submittedAt,

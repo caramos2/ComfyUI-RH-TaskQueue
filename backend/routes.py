@@ -16,6 +16,7 @@ from aiohttp import web
 
 from .duration_store import DurationStore
 from .fingerprint import is_valid_signature, is_valid_version
+from .power_policy import MODES, PowerPolicy
 
 PLUGIN_VERSION = "0.2.0"
 
@@ -182,8 +183,62 @@ async def _read_json(request):
         return None
 
 
-def register_routes(routes, store: DurationStore):
+# The policy that was in force when a task was submitted. Bounded, so a
+# long running server does not collect it forever.
+_POWER_TASKS = {}
+_POWER_TASKS_LIMIT = 200
+
+
+def _trim_power_tasks():
+    if len(_POWER_TASKS) <= _POWER_TASKS_LIMIT:
+        return
+    oldest = sorted(_POWER_TASKS.items(), key=lambda item: item[1]["submitted_at"])
+    for key, _ in oldest[: len(_POWER_TASKS) - _POWER_TASKS_LIMIT]:
+        _POWER_TASKS.pop(key, None)
+
+
+def _comfy_base_url():
+    """The address of the ComfyUI server this plugin runs inside."""
+    try:
+        from server import PromptServer
+
+        instance = PromptServer.instance
+        address = getattr(instance, "address", "") or "127.0.0.1"
+        if address in ("0.0.0.0", "::", ""):
+            address = "127.0.0.1"
+        port = int(getattr(instance, "port", 8188) or 8188)
+        return "http://%s:%d" % (address, port)
+    except Exception:
+        return "http://127.0.0.1:8188"
+
+
+async def _comfy_request(method, path, body):
+    """Call the ComfyUI server this plugin runs inside."""
+    import aiohttp
+
+    url = _comfy_base_url() + path
+    try:
+        async with aiohttp.ClientSession() as session:
+            if method == "GET":
+                async with session.get(url) as response:
+                    text = await response.text()
+                    status = response.status
+            else:
+                async with session.post(url, json=body or {}) as response:
+                    text = await response.text()
+                    status = response.status
+    except Exception as exc:
+        return 0, {"error": str(exc)}
+    try:
+        return status, json.loads(text) if text else {}
+    except Exception:
+        return status, {"error": text[:400]}
+
+
+def register_routes(routes, store: DurationStore, policy=None):
     """Attach the /rh_queue/* routes to ComfyUI's route table."""
+    if policy is None:
+        policy = PowerPolicy()
 
     @routes.get("/rh_queue/health")
     async def rh_health(request):
@@ -311,3 +366,114 @@ def register_routes(routes, store: DurationStore):
         if not is_valid_signature(signature):
             return _json({"error": "invalid signature"}, status=400)
         return _json({"ok": True, "deleted": store.delete(signature)})
+
+    # -- power policy ----------------------------------------------------
+
+    @routes.get("/rh_queue/policy")
+    async def rh_policy(request):
+        """The current policy, the readings and the decision behind it."""
+        return _json(policy.status())
+
+    @routes.post("/rh_queue/policy")
+    async def rh_policy_set(request):
+        """Set the mode: auto, standard or full."""
+        payload = await _read_json(request)
+        if not isinstance(payload, dict):
+            return _json({"error": "invalid json body"}, status=400)
+        mode = payload.get("mode")
+        if mode not in MODES:
+            return _json({"error": "unknown mode", "modes": list(MODES)}, status=400)
+        result = policy.set_mode(
+            mode,
+            apply_enabled=payload.get("apply_enabled"),
+            allow_global_gpu=payload.get("allow_global_gpu"),
+        )
+        if not result.get("ok"):
+            return _json(result, status=400)
+        return _json(policy.status())
+
+    @routes.get("/rh_queue/policy/precheck")
+    async def rh_policy_precheck(request):
+        """What the machine looks like right now. Reads only."""
+        return _json(policy.precheck())
+
+    @routes.post("/rh_queue/power/submit")
+    async def rh_power_submit(request):
+        """Submit a task under a chosen policy.
+
+        The body carries an API format prompt, the same shape ComfyUI's own
+        /prompt route takes, so an agent can queue work without a browser.
+        """
+        payload = await _read_json(request)
+        if not isinstance(payload, dict):
+            return _json({"error": "invalid json body"}, status=400)
+        prompt = payload.get("prompt")
+        if not isinstance(prompt, dict) or not prompt:
+            return _json({"error": "prompt is required"}, status=400)
+        mode = payload.get("mode")
+        if mode is not None and mode not in MODES:
+            return _json({"error": "unknown mode", "modes": list(MODES)}, status=400)
+        decision = policy.decide(mode=mode) if mode else policy.decide()
+        body = {
+            "prompt": prompt,
+            "client_id": payload.get("client_id") or "rh-taskqueue-agent",
+        }
+        if payload.get("extra_data"):
+            body["extra_data"] = payload["extra_data"]
+        status, data = await _comfy_request("POST", "/prompt", body)
+        if status != 200:
+            return _json({"ok": False, "error": data}, status=502)
+        prompt_id = data.get("prompt_id") if isinstance(data, dict) else None
+        if not prompt_id:
+            return _json({"ok": False, "error": data}, status=502)
+        _POWER_TASKS[prompt_id] = {
+            "policy": decision,
+            "submitted_at": time.time(),
+        }
+        _trim_power_tasks()
+        return _json(
+            {
+                "ok": True,
+                "prompt_id": prompt_id,
+                "policy": decision,
+                "node_errors": data.get("node_errors") if isinstance(data, dict) else None,
+            }
+        )
+
+    @routes.get("/rh_queue/power/status")
+    async def rh_power_status(request):
+        """The state of a task that was submitted through this route."""
+        prompt_id = request.rel_url.query.get("prompt_id") or ""
+        if not prompt_id:
+            return _json({"error": "prompt_id is required"}, status=400)
+        tracked = _POWER_TASKS.get(prompt_id)
+        status, data = await _comfy_request("GET", "/history/" + prompt_id, None)
+        entry = data.get(prompt_id) if isinstance(data, dict) else None
+        if not entry:
+            return _json(
+                {
+                    "prompt_id": prompt_id,
+                    "found": False,
+                    "status": "unknown",
+                    "policy": (tracked or {}).get("policy"),
+                }
+            )
+        info = entry.get("status") or {}
+        state = info.get("status_str")
+        if not state:
+            state = "completed" if info.get("completed") else "running"
+        return _json(
+            {
+                "prompt_id": prompt_id,
+                "found": True,
+                "status": state,
+                "completed": bool(info.get("completed")),
+                "policy": (tracked or {}).get("policy"),
+                "outputs": list((entry.get("outputs") or {}).keys()),
+            }
+        )
+
+    @routes.post("/rh_queue/power/restore")
+    async def rh_power_restore(request):
+        """Give the machine back to its normal state."""
+        return _json(policy.restore())

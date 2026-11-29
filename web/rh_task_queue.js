@@ -24,7 +24,9 @@ import { JobsApiAdapter } from './adapters/jobs_api.js';
 import { LegacyApiAdapter } from './adapters/legacy_api.js';
 import { Drawer } from './ui/drawer.js';
 import { RunButton } from './ui/run_button.js';
+import { PowerButtons } from './ui/power_buttons.js';
 import { showToast, shouldToast } from './ui/toast.js';
+import { applyPartialFreeze, collectLockedFields } from './core/lock_policy.js';
 import { computeSignature } from './core/fingerprint.js';
 import { i18n } from './core/i18n.js';
 import { freezeSnapshot } from './core/snapshot.js';
@@ -82,6 +84,9 @@ class TaskQueueController {
     this.tickTimer = null;
     this.busy = false;
     this.verifyPending = new Set();
+    this.policyFetchedAt = 0;
+    this.policyDecision = null;
+    this.policyPaused = false;
   }
 
   /** Translate through the shared language layer. */
@@ -135,6 +140,8 @@ class TaskQueueController {
       taskStore: this.taskStore,
       settings: this.settings,
       onChange: () => this.render(),
+      // The task runs with the canvas as it looks when it is dispatched.
+      refreshSnapshot: (record) => this.refreshQueuedSnapshot(record),
     });
     await this.queueManager.start();
 
@@ -146,6 +153,13 @@ class TaskQueueController {
       onInsert: () => this.updateDrawerTop(),
     });
     this.runButton.mount();
+
+    // The two power buttons queue the same way, but under a power policy.
+    this.powerButtons = new PowerButtons({
+      onRun: (mode) => this.runFromToolbar(mode),
+    });
+    this.powerButtons.mount();
+
     this.updateDrawerTop();
     this.onResize = () => this.updateDrawerTop();
     window.addEventListener('resize', this.onResize);
@@ -242,6 +256,7 @@ class TaskQueueController {
       }
 
       await this.refreshEstimates();
+      await this.refreshPolicy();
     } catch (err) {
       console.warn('[rh_queue] sync failed:', err && err.message);
     } finally {
@@ -529,7 +544,15 @@ class TaskQueueController {
       lookupTitle(this.workflowTitles, workflow && workflow.id) ||
       describePrompt(prompt) ||
       this.t('card.untitled');
-    return { prompt, workflow, name };
+    return {
+      prompt,
+      workflow,
+      name,
+      // The resolution and the duration stay as they are now; every other
+      // parameter is read from the canvas when the task is dispatched.
+      locked: collectLockedFields(prompt),
+      seedPolicy: this.settings.get('seedPolicy') || 'random',
+    };
   }
 
   /**
@@ -553,8 +576,9 @@ class TaskQueueController {
    * task runs with the parameters it had when it was pressed - not with the
    * ones the canvas happens to carry when its turn comes.
    */
-  async runFromToolbar() {
+  async runFromToolbar(policy = 'follow') {
     const snapshot = await this.snapshotCurrentGraph();
+    snapshot.policy = policy;
     const record = await this.queueManager.enqueue(snapshot);
     this.render();
     const waiting = this.queueManager.getLocalTasks().length;
@@ -645,6 +669,74 @@ class TaskQueueController {
     return api;
   }
 
+  /**
+   * The prompt a queued task really runs with.
+   *
+   * The resolution and the duration keep the value they had at the
+   * submit, every other parameter comes from the canvas right now, and the
+   * seed is replaced according to the seed policy.
+   */
+  async refreshQueuedSnapshot(record) {
+    const snapshot = (record && record.snapshot) || {};
+    let current = null;
+    try {
+      const result = await this.app.graphToPrompt();
+      current = (result && result.output) || null;
+    } catch (err) {
+      current = null;
+    }
+    const prompt = applyPartialFreeze(snapshot.prompt, current, {
+      locked: snapshot.locked || {},
+      seedPolicy:
+        snapshot.seedPolicy || this.settings.get('seedPolicy') || 'random',
+    });
+    return { prompt, workflow: snapshot.workflow || null };
+  }
+
+  /**
+   * Read the power policy of the backend and let the queue obey it.
+   *
+   * The policy may lower the pre-submit limit and slow the dispatch down,
+   * so the plugin never outruns the machine.
+   */
+  async refreshPolicy(force) {
+    // The policy moves slowly, so it is not read on every poll: that would
+    // run nvidia-smi over and over for nothing.
+    const now = Date.now();
+    if (!force && this.policyFetchedAt && now - this.policyFetchedAt < 8000) {
+      return this.policyDecision;
+    }
+    this.policyFetchedAt = now;
+    try {
+      const payload = await this.apiClient.policy();
+      const decision = payload && payload.decision;
+      if (!decision) return null;
+      if (this.queueManager) {
+        this.queueManager.setPolicy(decision);
+        // The standard and the full load come from the same reading, so a
+        // task with its own policy gets exactly that one.
+        this.queueManager.setModePolicies(payload.decisions || {});
+      }
+      const mode = payload.mode || 'auto';
+      if (mode !== this.settings.get('policyMode')) {
+        this.settings.set('policyMode', mode);
+        if (this.drawer && this.drawer.elements.policy) {
+          this.drawer.elements.policy.value = mode;
+        }
+      }
+      // The queue pauses itself when the video memory runs short.
+      if (decision.paused && !this.policyPaused && this.drawer) {
+        this.drawer.flashHint('run.policyPaused');
+      }
+      this.policyPaused = Boolean(decision.paused);
+      this.policyDecision = decision;
+      return decision;
+    } catch (err) {
+      /* the policy is optional */
+      return null;
+    }
+  }
+
   async handleAction(action, payload) {
     switch (action) {
       case 'enqueue': {
@@ -693,6 +785,21 @@ class TaskQueueController {
         const result = this.hub.testSound();
         if (!result.played && this.drawer) {
           this.drawer.flashHint('drawer.control.soundOffHint');
+        }
+        break;
+      }
+      case 'seed-policy':
+        this.settings.set('seedPolicy', payload);
+        break;
+      case 'policy-mode': {
+        // The global mode is the one the plain run button follows.
+        const mode = String(payload || 'auto');
+        try {
+          await this.apiClient.setPolicyMode(mode);
+          this.settings.set('policyMode', mode);
+          await this.refreshPolicy(true);
+        } catch (err) {
+          console.warn('[rh_queue] policy mode failed:', err && err.message);
         }
         break;
       }

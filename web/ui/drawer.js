@@ -15,6 +15,21 @@ import { renderTaskCard } from './task_card.js';
 import { STATUS, formatDuration, liveExecutionSeconds, liveQueueWaitSeconds } from '../core/task_model.js';
 import { i18n as sharedI18n, LANGUAGE_CHOICES } from '../core/i18n.js';
 
+// The run mode the plain run button follows. The two power buttons carry
+// their own mode with the task, so they do not appear here.
+const POLICY_CHOICES = [
+  ['auto', 'run.policyFollow'],
+  ['standard', 'run.policyStandard'],
+  ['full', 'run.policyFull'],
+];
+
+// What happens to the seed of a queued task when it is dispatched.
+const SEED_CHOICES = [
+  ['random', 'seed.policyRandom'],
+  ['canvas', 'seed.policyCanvas'],
+  ['fixed', 'seed.policyFixed'],
+];
+
 const FILTERS = [
   { id: 'all', labelKey: 'drawer.filter.all' },
   { id: 'running', labelKey: 'drawer.filter.running' },
@@ -258,6 +273,42 @@ export class Drawer {
       this._bind(document.createElement('span'), 'drawer.control.notify'),
     );
     controls.appendChild(notifyLabel);
+
+    const policyLabel = document.createElement('label');
+    policyLabel.appendChild(this._bind(document.createElement('span'), 'run.policy'));
+    const policy = document.createElement('select');
+    policy.className = 'rh-tq-select';
+    policy.dataset.testid = 'rh-taskqueue-policy';
+    for (const [value, key] of POLICY_CHOICES) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = this.t(key);
+      if (value === this.settings.get('policyMode')) option.selected = true;
+      policy.appendChild(option);
+      this.bindings.push({ element: option, key, params: null });
+    }
+    policy.addEventListener('change', () => this.onAction('policy-mode', policy.value));
+    policyLabel.appendChild(policy);
+    controls.appendChild(policyLabel);
+    this.elements.policy = policy;
+
+    const seedLabel = document.createElement('label');
+    seedLabel.appendChild(this._bind(document.createElement('span'), 'seed.policy'));
+    const seed = document.createElement('select');
+    seed.className = 'rh-tq-select';
+    seed.dataset.testid = 'rh-taskqueue-seed-policy';
+    for (const [value, key] of SEED_CHOICES) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = this.t(key);
+      if (value === this.settings.get('seedPolicy')) option.selected = true;
+      seed.appendChild(option);
+      this.bindings.push({ element: option, key, params: null });
+    }
+    seed.addEventListener('change', () => this.onAction('seed-policy', seed.value));
+    seedLabel.appendChild(seed);
+    controls.appendChild(seedLabel);
+    this.elements.seedPolicy = seed;
 
     const enqueue = document.createElement('button');
     enqueue.className = 'rh-tq-btn rh-tq-btn--primary';
